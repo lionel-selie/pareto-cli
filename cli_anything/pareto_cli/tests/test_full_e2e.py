@@ -1,7 +1,7 @@
 """End-to-end: runs the installed `pareto-cli` console script in a subprocess.
 
 Uses a fake HOME, a temp PARETO_HOME and a fake defaults plist: the real defaults,
-the real ~/.npmrc and the real ~/.pareto-cli are never written.
+the real ~/.npmrc, the real ~/.config/uv and the real ~/.pareto-cli are never written.
 The real-machine, read-only checks at the bottom are skipped when Pareto is not installed.
 """
 import hashlib
@@ -62,8 +62,9 @@ def test_full_approved_cycle_in_sandbox(sandbox):
 
     dry = sh(["fix", "61bf7ef7", "--json"], env, 0)
     data = json.loads(dry.stdout)
-    if data["plan"] is None and "npm" in (data.get("note") or ""):
-        pytest.skip(f"the npm fix needs npm 11.14.0 or newer on PATH ({data['note']})")
+    if (data["plan"] or {}).get("fixer") != "npmrc":
+        pytest.skip("the npm fix needs npm 11.14.0 or newer on PATH (dry run offered: "
+                    f"{(data['plan'] or {}).get('fixer') or data['note']})")
     plan = data["plan"]
     assert plan and "NOT-A-REAL-TOKEN" not in dry.stdout and npmrc.read_text() == original
     assert sh(["fix", "61bf7ef7", "--apply"], env).returncode == 3
@@ -78,6 +79,34 @@ def test_full_approved_cycle_in_sandbox(sandbox):
     assert events.count("apply") == 1 and events.count("undo") == 1 and "apply_refused" in events
     if real_hash:
         assert hashlib.sha256(real.read_bytes()).hexdigest() == real_hash      # real ~/.npmrc untouched
+
+
+def test_uv_fix_cycle_with_the_real_uv(sandbox):
+    """The real uv reads the file pareto-cli writes into the sandbox HOME."""
+    env, home, state = sandbox
+    env = {k: v for k, v in env.items() if k != "XDG_CONFIG_HOME" and not k.startswith("UV_")}
+    uv = shutil.which("uv")
+    if uv is None:
+        pytest.skip("uv is not installed")
+    ver = subprocess.run([uv, "--version"], capture_output=True, text=True).stdout.split()[1]
+    if tuple(int(x) for x in ver.split(".")[:3]) < (0, 9, 17):
+        pytest.skip(f"uv {ver} is older than 0.9.17")
+    target = home / ".config" / "uv" / "uv.toml"
+    real = Path.home() / ".config" / "uv" / "uv.toml"
+    real_hash = hashlib.sha256(real.read_bytes()).hexdigest() if real.exists() else None
+
+    data = json.loads(sh(["fix", "61bf7ef7", "--json"], env, 0).stdout)
+    plan = data["plan"]
+    assert plan and plan["fixer"] == "uvtoml" and not target.exists()
+    ok = sh(["fix", "61bf7ef7", "--apply", "--plan", plan["plan_id"], "--no-recheck"], env, 0)
+    assert "APPLIED" in ok.stdout and "uv reads the new config: OK" in ok.stdout
+    assert target.read_text() == 'exclude-newer = "2 days"\n'
+    r = subprocess.run([uv, "cache", "dir"], capture_output=True, text=True, env=env, cwd=home)
+    assert r.returncode == 0, r.stderr
+    sh(["undo", plan["plan_id"]], env, 0)
+    assert not target.exists() and not (home / ".config").exists()
+    if real_hash:
+        assert hashlib.sha256(real.read_bytes()).hexdigest() == real_hash      # real uv.toml untouched
 
 
 def test_ignore_roundtrip(sandbox):

@@ -1,4 +1,4 @@
-"""Shared test fixtures. Tests never touch the real defaults, ~/.npmrc or ~/.pareto-cli."""
+"""Shared test fixtures. Tests never touch the real defaults, ~/.npmrc, ~/.config/uv or ~/.pareto-cli."""
 import plistlib
 import time
 
@@ -27,6 +27,11 @@ def env(tmp_path, monkeypatch):
     e = E()
     e.home, e.state, e.plist_path, e.tmp = home, state, plist_path, tmp_path
     e.npmrc = home / ".npmrc"
+    e.uvtoml = home / ".config" / "uv" / "uv.toml"
+    # By default a test sees no uv, so it never starts the real uv. test_uvfix.py fakes one.
+    from cli_anything.pareto_cli.core import fixer
+    monkeypatch.setattr(fixer, "detect_uv_version", lambda: None)
+    monkeypatch.setattr(fixer, "uv_reads_config", lambda: (False, "uv is faked out in tests"))
     e.write_plist = lambda entries, last=None: write_plist(plist_path, entries, last)
     e.write_plist({NPM: {"passes": False, "details": "- npm version could not be determined"}})
     return e

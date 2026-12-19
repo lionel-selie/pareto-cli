@@ -1,6 +1,6 @@
 # pareto-cli test plan
 
-Tests never touch the real Pareto settings, the real app, `~/.npmrc` or `~/.pareto-cli`.
+Tests never touch the real Pareto settings, the real app, `~/.npmrc`, `~/.config/uv` or `~/.pareto-cli`.
 The `env` fixture (conftest.py) gives a fake HOME, a fake state dir and a fake settings file.
 Tests that change settings replace `proc.run` with a fake Mac. The fake Mac still calls the
 real allow-list (`proc.check_argv`) on every command, so a forbidden command fails the test.
@@ -18,7 +18,27 @@ Run all tests:
 | test_gate.py | The `fix` plan gate (hash, expiry, state, applied marker), backups, undo, the allow-list, a static scan that only `utils/proc.py` starts programs and only with literal argv. |
 | test_toggle.py | `disable` / `enable`: dry run, gate, quit, write, relaunch order, verify, undo. |
 | test_appsettings.py | 1.2.0: `settings`, `set`, `snooze`, `resume`, `trust`, `app`, `open`, `undo` for these plans. |
-| test_full_e2e.py | Runs the installed `pareto-cli` command as a subprocess in a sandbox. |
+| test_uvfix.py | 1.3.0: the uv fix (Pareto's uv rules, plans, apply, revert, undo, allow-list, CLI). uv is faked. |
+| test_full_e2e.py | Runs the installed `pareto-cli` command as a subprocess in a sandbox, and the real uv against the sandbox HOME. |
+
+## Plan for 1.3.0: the uv fix (written before the tests)
+
+- Rules: the same verdict as Pareto's `validateUv` for 18 sample files (durations, ISO 8601, plain
+  seconds, fixed dates, comments, `[pip]`, other tables, empty file) and for a missing file.
+- Plans: create the file and only the missing folders; add a line at the top of an existing file;
+  replace a bad top-level value and keep every other line; "nothing to change" for a good file;
+  refuse uv older than 0.9.17, a config uv cannot read now, a `uv.toml` that is a link. No uv: no uv plan.
+- Order: the npm fix first when it can run, else the uv fix.
+- Apply: exact new content, mode 0600, backup only for an existing file, `uv cache dir` before and
+  after. When uv rejects the new file: old bytes back, or the new file moved away and the new folders
+  removed; no applied marker; `apply_reverted` in the audit log.
+- Gate: refuse when the file, the uv version or uv's config state changed after the plan; refuse a
+  forged plan that names another file.
+- Undo: restore the bytes, or move a created file to the backups folder (never delete) and remove only
+  empty folders; refuse when the file changed after apply.
+- Allow-list: `uv --version` and `uv cache dir` only.
+- End to end: the installed `pareto-cli` and the real uv with a fake HOME: plan, apply, `uv cache dir`
+  passes, undo; the real `~/.config/uv/uv.toml` is unchanged.
 
 ## Plan for 1.2.0 (written before the tests)
 
@@ -67,6 +87,18 @@ Run all tests:
 - No command prints the team token or other team and license values.
 
 ## Results
+
+2026-12-20, macOS 27.3, Python 3.14, uv 0.14.0, Pareto Security 1.55.0, pareto-cli 1.3.0 (editable install):
+
+    PATH="$PWD/.venv/bin:$PATH" .venv/bin/pytest -q -rs
+    272 passed, 1 skipped
+    SKIPPED test_full_e2e.py: the npm fix needs npm 11.14.0 or newer on PATH (dry run offered: uvtoml)
+
+- test_uvfix.py: 51 tests, all pass.
+- test_full_e2e.py::test_uv_fix_cycle_with_the_real_uv passes with the real uv 0.14.0.
+- All earlier tests pass. They now see no uv (conftest), so they never start the real uv.
+
+### 1.2.0
 
 2026-12-20, macOS 27.3, Python 3.14, Pareto Security 1.55.0, pareto-cli 1.2.0 (editable install):
 

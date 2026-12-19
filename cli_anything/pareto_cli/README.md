@@ -27,7 +27,7 @@ The app must be quit while a key is written; a running app can write its old val
 | `core/toggle.py` | `disable` / `enable` plans and gate (uses `appwrite`). |
 | `core/appsettings.py` | `set`, `snooze`, `resume`, `trust`: registry of settings and lists, plans, gate, apply, undo. |
 | `core/appctl.py` | `app ...` and `open ...`; the gated `app update`. |
-| `core/fixer.py` | File fixes (`~/.npmrc`), plan storage (sha256 id, 30 min), audit log, markers. |
+| `core/fixer.py` | File fixes (`~/.npmrc`, `~/.config/uv/uv.toml`), plan storage (sha256 id, 30 min), audit log, markers. |
 | `core/status.py`, `core/guidance.py`, `core/catalog.py`, `core/accepted.py`, `core/paths.py` | Status table, explain and doctor, catalog and ids, accepted risks, state paths. |
 
 ## Plans

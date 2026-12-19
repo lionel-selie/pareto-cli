@@ -269,7 +269,7 @@ def test_proc_refuses_shell_strings():
 def test_source_never_launches_sudo_or_a_shell():
     """Static scan of every module: only utils/proc.py may start processes, and every
     proc.run() call uses a literal argv whose program is on a short allow-list."""
-    allowed_programs = {"defaults", "open", "pgrep", "pkill", "npm"}
+    allowed_programs = {"defaults", "open", "pgrep", "pkill", "npm", "uv"}
     seen = set()
     for py in PKG.rglob("*.py"):
         rel = py.relative_to(PKG).as_posix()

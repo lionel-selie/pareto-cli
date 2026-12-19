@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pareto-cli"
-version = "1.2.0"
+version = "1.3.0"
 description = "Agent-friendly CLI to review and fix Pareto Security recommendations on macOS (approval-gated)"
 readme = "README.md"
 requires-python = ">=3.10"

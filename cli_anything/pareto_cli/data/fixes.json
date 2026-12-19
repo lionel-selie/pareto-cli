@@ -30,19 +30,21 @@
       "notes": "If you reach this Mac over SSH, turning Remote Login off cuts that access. Keep it on and accept the risk instead. If the check is disabled in Pareto, the stored failure is an old result."
     },
     "61bf7ef7-a3ee-4d66-a859-49c3ebeb1e7f": {
-      "tests": "For each package manager found (npm, pnpm, bun, yarn, uv, pip, poetry, pdm, conda, bundler, mix, mise) checks a user config file for a release delay of at least 2 days. For npm: ~/.npmrc needs min-release-age >= 2 (or minimum-release-age >= 2880) and save-exact set to true or false. When ~/.npmrc uses min-release-age, npm itself must be 11.14.0 or newer, so Pareto runs `npm --version` inside its sandbox.",
+      "tests": "For each package manager found (npm, pnpm, bun, yarn, uv, pip, poetry, pdm, conda, bundler, mix, mise) checks a user config file for a release delay of at least 2 days. For npm: ~/.npmrc needs min-release-age >= 2 (or minimum-release-age >= 2880) and save-exact set to true or false. When ~/.npmrc uses min-release-age, npm itself must be 11.14.0 or newer, so Pareto runs `npm --version` inside its sandbox. For uv: ~/.config/uv/uv.toml needs exclude-newer (top level or [pip]) set to a relative duration of 2 days or more, such as \"2 days\". A fixed date fails, because it goes stale.",
       "why": "A short delay before new package releases are installed blocks most supply-chain attacks that use freshly published malicious versions.",
       "steps": [
-        "Check ~/.npmrc has min-release-age=2 (or more) and a save-exact line. `pareto-cli fix <id>` shows whether this is the case.",
+        "Read the check's details: they name each package manager that fails (for example `~/.config/uv/uv.toml is missing`).",
+        "Run `pareto-cli fix <id>`. It offers the npm fix first (~/.npmrc: min-release-age=2 and a save-exact line), then the uv fix (~/.config/uv/uv.toml: exclude-newer = \"2 days\"). Apply one, then run `fix` again for the next.",
         "If the config is already correct, the fail is not a config problem. A common cause: Pareto's sandbox could not run npm to read its version. The sandbox only reads some folders (for example /opt/homebrew and ~/.local/bin). When `npm` is a symlink into another folder (for example one made by a version manager), the read is denied.",
         "To make the check run: install npm in a folder the sandbox allows (for example Homebrew), and make that copy come first in the shell PATH.",
+        "Other package managers (pnpm, bun, yarn, pip, poetry, pdm, conda, bundler, mix, mise) have no automatic fix: set their release delay by hand.",
         "Or accept the risk: `pareto-cli ignore <id> --reason ...` (this hides it in pareto-cli only; see `disable` to turn the check off in Pareto)."
       ],
       "needs_admin": false,
       "fixability": "MANUAL",
       "commands": [],
-      "auto_fixer": "npmrc",
-      "notes": "AUTO only when ~/.npmrc exists, lacks a valid delay (or save-exact) and npm is 11.14.0 or newer. The fixer adds min-release-age=2 and save-exact=false (the npm default, so installs do not change). It never prints other lines of ~/.npmrc, which can hold auth tokens."
+      "auto_fixer": "npmrc, uvtoml",
+      "notes": "npm fix: AUTO only when ~/.npmrc exists, lacks a valid delay (or save-exact) and npm is 11.14.0 or newer. It adds min-release-age=2 and save-exact=false (the npm default, so installs do not change). It never prints other lines of ~/.npmrc, which can hold auth tokens. uv fix: AUTO when uv 0.9.17 or newer is on PATH, uv can read its config now, and ~/.config/uv/uv.toml is missing or lacks a valid exclude-newer. It can create the file; undo moves it to the backups folder. After the write, `uv cache dir` must still work, or the change is put back. Effect: uv skips package versions uploaded in the last 2 days; a project's own [tool.uv] exclude-newer still wins."
     },
     "6f696d41-d626-480a-8ac2-d386adc346bd": {
       "tests": "Tries to open a TCP connection to localhost port 5900. Passes when nothing answers (Screen Sharing / Remote Management is off).",

@@ -1,6 +1,6 @@
 ---
 name: pareto-cli
-version: 1.2.0
+version: 1.3.0
 description: Use when reviewing, explaining, fixing, disabling or enabling Pareto Security checks on macOS, or when operating the Pareto Security app without its interface (settings, snooze, trust lists, run checks, update, quit or start). Read-only by default; every change needs the user's explicit yes.
 ---
 
@@ -56,7 +56,9 @@ Ids are the first 8 characters of the check UUID (longer if two checks share the
 2. Show the user the full dry-run output in chat. Include the plan id and the undo command.
 3. Wait for the user's explicit yes in chat. A past yes, or a yes for a different check, does not count.
 4. Apply one fix at a time: `pareto-cli fix <id> --apply --plan <planid>`. A plan expires after 30 minutes. If it expires, redo from step 1 and ask again.
-5. Report the real result: backup path, the Pareto re-check result, the undo command. If Pareto still fails, say so.
+5. Report the real result: backup path (or that the file is new), the Pareto re-check result, the undo command. If Pareto still fails, say so. If it prints REVERTED, the tool could not read the new file and the change was put back: say so, nothing changed.
+
+The package manager check (`61bf7ef7`) has two fixes. `fix` offers `~/.npmrc` first, then `~/.config/uv/uv.toml` (`exclude-newer = "2 days"`: uv skips package versions uploaded in the last 2 days). After one is applied, run `fix` again for the next one, with a new yes. The uv fix can create the file; its undo moves the file to the backups folder.
 
 ## Approval workflow for disable and enable (same gate)
 

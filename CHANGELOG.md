@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.3.0
+
+- New automatic fix for the package manager check (`61bf7ef7`): `~/.config/uv/uv.toml` gets `exclude-newer = "2 days"`, so uv skips package versions uploaded in the last 2 days. Same gate as the npm fix: dry run, plan, `--apply --plan`, backup, audit, `undo`.
+- The rules are the same as Pareto's `validateUv`: a top-level (or `[pip]`) `exclude-newer` that is a relative duration of 2 days or more. A fixed date fails, because it goes stale.
+- The uv fix can create the file and the `~/.config/uv` folder (the npm fix still only edits an existing `~/.npmrc`). In an existing file it changes the top-level `exclude-newer` line, or adds one on line 1. Undo moves a created file to the backups folder (never deletes it) and removes only the empty folders it made.
+- Needs uv 0.9.17 or newer (the first uv that reads a relative `exclude-newer`). Before and after the write, `uv cache dir` makes uv load its config; if uv cannot read the new file, the change is put back and `fix` prints REVERTED (exit 1).
+- Refused: a `uv.toml` that is a link, a config uv cannot read now, an older uv.
+- `fix` tries the npm fix first, then the uv fix, and shows the first one it can make.
+- `utils/proc.py` allow-list: `uv --version` and `uv cache dir` only. `proc.run` takes a `cwd` (uv runs from the home folder).
+- Tests: `tests/test_uvfix.py` (51 tests, uv faked) and an end-to-end test that runs the real uv against a fake HOME. Other tests see no uv.
+
 ## 1.2.0
 
 Operate the Pareto Security app without its interface. Built with the CLI-Anything method (real backend: the app's own settings domain and URL commands; `--json` everywhere; unit and end-to-end tests; `tests/TEST.md`).

@@ -86,14 +86,14 @@ All commands take `--json`.
 
 ## Safety limits
 
-- **Never sudo.** All child processes go through `cli_anything/pareto_cli/utils/proc.py`, which has an allow-list of commands and refuses `sudo`, `doas`, `su`, `pkexec` and `osascript`. For admin steps the tool prints a command for you to run.
+- **Never sudo.** All child processes go through `cli_anything/pareto_cli/utils/proc.py`, which has an allow-list of commands and refuses `sudo`, `doas`, `su`, `pkexec` and `osascript`. The only tool commands on it are `npm --version`, `uv --version` and `uv cache dir`. For admin steps the tool prints a command for you to run.
 - **Only allow-listed settings keys** can be written: `ParetoCheck-<uuid>-Enabled`, the five General switches (`-bool`), `snoozeTime` (`-int`), and the trust lists `ignoredFirewallApps`, `ignoredSSHKeys`, `ignoredUserAccounts` (`-array`). Team and license keys (`teamAuth`, `teamID`, `license`, ...) are never written or printed.
 - **Only fixed pages** can be opened: the app's own URL commands (`runChecks`, `showMenu`, `logs`, `update`), its help pages, a check's page with no details of your Mac, and three System Settings panes. Never `paretosecurity://reset` or `linkDevice`.
 - **Backups** before every write, in `<state>/backups/`.
 - **Audit log**: every apply, undo and refusal is a JSON line in `<state>/audit.log`.
 - **Undo**: `pareto-cli undo <planid>`.
 - No fixers for FileVault, screen lock, sleep, firewall, SSH config or keys, or password managers. A trust list only tells Pareto to stop flagging an item; it does not change the firewall, the key or the account. No deleting files or users. Secrets are not printed.
-- Only one automatic file fix exists today: `~/.npmrc` (`min-release-age`, `save-exact`). Everything else is manual or for a human to run with sudo.
+- Two automatic file fixes exist today, both for the package manager check (`61bf7ef7`): `~/.npmrc` (`min-release-age`, `save-exact`) and `~/.config/uv/uv.toml` (`exclude-newer = "2 days"`). `fix` offers the npm fix first, then the uv fix. The uv fix can create the file (and the `~/.config/uv` folder); its undo moves the file to the backups folder and never deletes it. It needs uv 0.9.17 or newer, and after the write it runs `uv cache dir` to make sure uv still reads its config. If uv cannot, the change is put back. Everything else is manual or for a human to run with sudo.
 
 ## State
 

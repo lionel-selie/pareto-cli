@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from typing import Optional
 
 from cli_anything.pareto_cli.core import accepted as accepted_mod
@@ -27,7 +28,8 @@ def guidance(uuid: str) -> tuple[dict, bool]:
     return (g, True) if g else (dict(GENERIC), False)
 
 
-def fixability(uuid: str, row: Optional[dict], home=None, now=None, npm_version_fn=None) -> dict:
+def fixability(uuid: str, row: Optional[dict], home=None, now=None, npm_version_fn=None,
+               uv_version_fn=None, uv_config_fn=None) -> dict:
     """Category for one check: AUTO / SUDO / MANUAL / DISABLED / NONE (passing)."""
     g, known = guidance(uuid)
     if row and row["state"] == "PASS":
@@ -38,10 +40,13 @@ def fixability(uuid: str, row: Optional[dict], home=None, now=None, npm_version_
         kw = {}
         if npm_version_fn:
             kw["npm_version_fn"] = npm_version_fn
-        res = fixer.make_plan(uuid, row["title"] if row else uuid, home=home, now=now, **kw)
+        res = fixer.make_plan(uuid, row["title"] if row else uuid, home=home, now=now,
+                              uv_version_fn=uv_version_fn, uv_config_fn=uv_config_fn, **kw)
         if res["ok"]:
-            return {"category": "AUTO", "note": "user-level edit of ~/.npmrc; backup + undo; needs your approval",
-                    "plan": res["plan"]}
+            plan = res["plan"]
+            where = fixer.tilde(Path(plan["ops"][0]["path"]))
+            how = f"creates {where}; undo moves it away" if plan.get("creates") else f"user-level edit of {where}; backup + undo"
+            return {"category": "AUTO", "note": f"{how}; needs your approval", "plan": plan}
         return {"category": g["fixability"], "note": res["reason"], "plan": None}
     cmds = g.get("commands") or []
     if g["fixability"] == "SUDO" or any(c.strip().startswith("sudo ") for c in cmds):

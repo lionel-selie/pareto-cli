@@ -111,6 +111,8 @@ def _allowed(argv) -> bool:
         return rest == ["-x", APP_PROCESS]
     if prog == "npm":
         return rest == ["--version"]
+    if prog == "uv":                         # read only: the version, and `cache dir` to see uv load its config
+        return rest in (["--version"], ["cache", "dir"])
     return False
 
 
@@ -126,10 +128,11 @@ def check_argv(argv):
         raise CommandRefused(f"command is not on the allow-list: {list(argv)!r}")
 
 
-def run(argv, timeout: float = 15, env=None) -> Proc:
+def run(argv, timeout: float = 15, env=None, cwd=None) -> Proc:
     check_argv(argv)
     try:
-        r = subprocess.run(list(argv), capture_output=True, text=True, timeout=timeout, env=env, shell=False)
+        r = subprocess.run(list(argv), capture_output=True, text=True, timeout=timeout, env=env, cwd=cwd,
+                           shell=False)
         return Proc(r.returncode, r.stdout, r.stderr)
     except FileNotFoundError:
         return Proc(127, "", f"not found: {argv[0]}")

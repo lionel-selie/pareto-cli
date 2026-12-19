@@ -210,17 +210,35 @@ def _print_dry_run(uuid, row, fx, plan, info):
             where = fixer.tilde(Path(op["path"]))
             if op["op"] == "append_line":
                 click.echo(f"  {where}: add line  {op['line']}")
+            elif op["op"] == "create_file":
+                click.echo(f"  {where}: create the file (it does not exist yet) with the line  {op['line']}")
+            elif op["op"] == "prepend_line":
+                click.echo(f"  {where}: add line at the top  {op['line']}")
+            elif op["op"] == "replace_line_at":
+                click.echo(f"  {where}: change line {op['index'] + 1}  exclude-newer = {op.get('old_value')}"
+                           f"  ->  {op['line']}")
             else:
                 click.echo(f"  {where}: change line  min-release-age={op.get('old_value')}  ->  {op['line']}")
+        for d in (plan.get("creates") or {}).get("dirs", []):
+            click.echo(f"  {fixer.tilde(Path(d))}/: create this folder (it does not exist yet)")
         click.echo("\nBackup before write:")
         for b in plan["backups"]:
             click.echo(f"  {fixer.tilde(Path(b['path']))}  ->  {b['dest_pattern']}")
+        if not plan["backups"]:
+            click.echo(f"  none: the file is new. Undo moves it to {paths.backups_dir()}/ and removes the "
+                       "folders it made if they are empty.")
+        tool = fixer.FIXER_TOOL.get(plan.get("fixer"), "npm")
+        if tool == "uv":
+            click.echo("\nCheck after write: pareto-cli runs `uv cache dir`, which makes uv read its config. "
+                       "If uv cannot read it, the change is put back.")
+        for n in plan.get("notes") or []:
+            click.echo(f"\nNote: {n}")
         click.echo("\nShell equivalent (for reading; pareto-cli does not run these):")
         for c in plan["commands"]:
             click.echo(f"  {c}")
         click.echo(f"\nPlan id:  {plan['plan_id']}")
         click.echo(f"Created:  {plan['created_iso']}   Expires: {plan['expires_iso']} (30 min)")
-        click.echo("Valid only while the file and npm version are unchanged.")
+        click.echo(f"Valid only while the file and the {tool} version are unchanged.")
         click.echo("\nTo apply, after you approve:")
         click.echo(f"  pareto-cli fix {row['id'] if row else uuid[:8]} --apply --plan {plan['plan_id']}")
         click.echo(f"To undo:\n  pareto-cli undo {plan['plan_id']}")
@@ -283,6 +301,12 @@ def _apply(ctx, uuid, plan_id, no_recheck, j):
     except fixer.GateRefused as e:
         click.echo(f"REFUSED: {e}", err=True)
         sys.exit(EXIT_REFUSED)
+    except fixer.FixReverted as e:
+        if j:
+            _dump({"applied": False, "reverted": True, "plan_id": plan_id, "reason": str(e)})
+        else:
+            click.echo(f"REVERTED: {e}")
+        sys.exit(1)
     verify = {"config_rules_ok": res["config_ok_after"], "pareto_rechecked": False}
     if not no_recheck:
         ok, before, after, msg = dfl.run_checks(timeout=120)
@@ -298,12 +322,16 @@ def _apply(ctx, uuid, plan_id, no_recheck, j):
         _dump({"applied": True, **res, "verify": verify})
         return
     click.echo("APPLIED.\n")
-    click.echo(f"  file:    {fixer.tilde(Path(res['target']))}")
-    click.echo(f"  backup:  {res['backup']}")
+    click.echo(f"  file:    {fixer.tilde(Path(res['target']))}" + ("  (new file)" if res.get("created") else ""))
+    for d in res.get("created_dirs") or []:
+        click.echo(f"  folder:  {fixer.tilde(Path(d))}  (new)")
+    click.echo(f"  backup:  {res['backup'] or 'none (the file is new; undo moves it away)'}")
     click.echo(f"  before:  sha256 {res['before']['sha256'][:16]}  problems: {res['before']['problems']}")
     click.echo(f"  after:   sha256 {res['after']['sha256'][:16]}  problems: {res['after']['problems']}")
     click.echo(f"  audit:   {paths.audit_log()}")
     click.echo(f"\nVerify: config rules {'OK' if verify['config_rules_ok'] else 'STILL FAIL'}.")
+    if res.get("tool_check"):
+        click.echo(f"{res['tool_check']['tool']} reads the new config: OK")
     if no_recheck:
         click.echo("Pareto re-check skipped (--no-recheck).")
     elif verify["pareto_rechecked"]:
@@ -500,6 +528,13 @@ def undo_cmd(ctx, plan_id, no_recheck, as_json):
         return
     if _want_json(ctx, as_json):
         _dump({"undone": True, **res})
+        return
+    if res.get("moved_to"):
+        click.echo(f"RESTORED: {fixer.tilde(Path(res['target']))} is gone again (pareto-cli had created it).")
+        click.echo(f"  moved to:  {res['moved_to']}")
+        for d in res.get("removed_dirs") or []:
+            click.echo(f"  removed empty folder:  {fixer.tilde(Path(d))}")
+        click.echo(f"  (restore verified: {res['restored_ok']})")
         return
     click.echo(f"RESTORED {fixer.tilde(Path(res['target']))} from {res['backup']}")
     click.echo(f"  sha256 {res['before']['sha256'][:16]} -> {res['after']['sha256'][:16]}  (restore verified: {res['restored_ok']})")

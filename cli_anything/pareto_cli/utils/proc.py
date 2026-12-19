@@ -16,10 +16,53 @@ FORBIDDEN = {"sudo", "doas", "su", "pkexec", "osascript", "runas"}
 
 DOMAIN = "niteo.co.Pareto"
 APP_PROCESS = "Pareto Security"          # exact process and app name
+
+# Commands the app itself accepts through its URL scheme (AppHandlers.swift in pareto-mac).
 URL_RUN_CHECKS = "paretosecurity://runChecks"
-# The only key that may ever be written or deleted: ParetoCheck-<lowercase uuid>-Enabled
+URL_SHOW_MENU = "paretosecurity://showMenu"
+URL_COPY_LOGS = "paretosecurity://logs"
+URL_UPDATE = "paretosecurity://update"
+APP_URLS = frozenset({URL_RUN_CHECKS, URL_SHOW_MENU, URL_COPY_LOGS, URL_UPDATE})
+
+# Pages `pareto-cli open` can show. Exact strings only (plus one check page shape below).
+OPEN_PAGES = {
+    "docs": "https://paretosecurity.com/docs/mac",
+    "support": "https://paretosecurity.com/report-bug",
+    "checks": "https://paretosecurity.com/mac/checks",
+    "permissions-docs": "https://paretosecurity.com/docs/mac/permissions",
+    "helper-docs": "https://paretosecurity.com/docs/mac/privileged-helper-authorization",
+    "full-disk-access": "x-apple.systempreferences:com.apple.preference.security?Privacy_FullDisk",
+    "automation": "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation",
+    "login-items": "x-apple.systempreferences:com.apple.LoginItems-Settings.extension",
+}
+CHECK_PAGE_RE = re.compile(
+    r"^https://paretosecurity\.com/check/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
+# Keys that may be written or deleted. Nothing else in the domain (team, license, results) ever is.
+# 1. ParetoCheck-<lowercase uuid>-Enabled (bool): a check on or off.
 ENABLED_KEY_RE = re.compile(
     r"^ParetoCheck-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-Enabled$")
+# 2. The switches in the app's General settings (bool).
+PREF_BOOL_KEYS = frozenset({"checkForUpdatesRecentOnly", "hideWhenNoFailures", "alternativeColor",
+                            "disableChecksEvents", "showBeta"})
+# 3. Snooze end time in ms since 1970 (int); 0 = not snoozed.
+SNOOZE_KEY = "snoozeTime"
+SNOOZE_VALUE_RE = re.compile(r"^(0|[1-9][0-9]{0,15})$")
+# 4. The trust lists of check settings (array of strings).
+LIST_KEYS = frozenset({"ignoredFirewallApps", "ignoredSSHKeys", "ignoredUserAccounts"})
+MAX_LIST_ITEMS = 500
+MAX_ITEM_LEN = 1024
+DELETABLE_KEYS = PREF_BOOL_KEYS | LIST_KEYS | {SNOOZE_KEY}
+
+
+def list_item_ok(item) -> bool:
+    """A trust-list item: printable text, not empty, no leading '-' (it would read as a defaults option)."""
+    return (isinstance(item, str) and 0 < len(item) <= MAX_ITEM_LEN and not item.startswith("-")
+            and item == item.strip() and not any(ord(ch) < 0x20 or ord(ch) == 0x7f for ch in item))
+
+
+def writable_key(key) -> bool:
+    return isinstance(key, str) and (bool(ENABLED_KEY_RE.match(key)) or key in DELETABLE_KEYS)
 
 
 class PrivilegeRefused(RuntimeError):
@@ -42,13 +85,26 @@ def _allowed(argv) -> bool:
     if prog == "defaults":
         if len(rest) == 3 and rest[0] == "export" and rest[1] == DOMAIN:
             return rest[2] == "-" or (rest[2].startswith("/") and not rest[2].endswith("/"))
-        if len(rest) == 5 and rest[0] == "write" and rest[1] == DOMAIN and ENABLED_KEY_RE.match(rest[2]):
-            return rest[3] == "-bool" and rest[4] in ("true", "false")
+        if len(rest) >= 3 and rest[0] == "write" and rest[1] == DOMAIN:
+            key, args = rest[2], rest[3:]
+            if ENABLED_KEY_RE.match(key) or key in PREF_BOOL_KEYS:
+                return len(args) == 2 and args[0] == "-bool" and args[1] in ("true", "false")
+            if key == SNOOZE_KEY:
+                return len(args) == 2 and args[0] == "-int" and bool(SNOOZE_VALUE_RE.match(args[1]))
+            if key in LIST_KEYS:
+                items = args[1:]
+                return (args[:1] == ["-array"] and len(items) <= MAX_LIST_ITEMS
+                        and all(list_item_ok(i) for i in items))
+            return False
         if len(rest) == 3 and rest[0] == "delete" and rest[1] == DOMAIN:
-            return bool(ENABLED_KEY_RE.match(rest[2]))
+            return writable_key(rest[2])
         return False
     if prog == "open":
-        return rest in ([URL_RUN_CHECKS], ["-a", APP_PROCESS])
+        if rest == ["-a", APP_PROCESS]:
+            return True
+        if len(rest) != 1:
+            return False
+        return rest[0] in APP_URLS or rest[0] in OPEN_PAGES.values() or bool(CHECK_PAGE_RE.match(rest[0]))
     if prog == "pgrep":
         return rest == ["-x", APP_PROCESS]
     if prog == "pkill":                      # default signal (SIGTERM) only: no signal option is allowed

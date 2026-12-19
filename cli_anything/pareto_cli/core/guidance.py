@@ -76,8 +76,19 @@ def explain(uuid: str, row: Optional[dict], fix: dict) -> dict:
         "source_logic": (c or {}).get("check_passes"),
         "guidance_written_by_hand": known,
         "docs": paths.CHECKS_URL,
+        "trust": _trust_hint(uuid),
     }
     return out
+
+
+def _trust_hint(uuid: str) -> Optional[dict]:
+    """The check's own trust list in the app's settings, if it has one."""
+    from cli_anything.pareto_cli.core import appsettings
+    for t in appsettings.LISTS.values():
+        if uuid in t.checks:
+            return {"list": t.name, "label": t.label, "item_word": t.item_word,
+                    "command": f"pareto-cli trust add {t.name} <{t.item_word}>"}
+    return None
 
 
 def doctor() -> list:

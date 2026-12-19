@@ -62,12 +62,13 @@
       "steps": [
         "Open System Settings > Network > Firewall > Options.",
         "Select each listed app and click the minus button, or set it to Block incoming connections.",
-        "Apps that need incoming connections (for example VPN or file sync apps) will ask again when they start."
+        "Apps that need incoming connections (for example VPN or file sync apps) will ask again when they start.",
+        "To keep an exception you trust and stop Pareto flagging it: `pareto-cli trust add firewall-apps <app path>` (a dry run; it applies only after your approval). This is the same list as the check's settings in the app."
       ],
       "needs_admin": true,
       "fixability": "MANUAL",
       "commands": [],
-      "notes": "Firewall changes are never done by pareto-cli."
+      "notes": "pareto-cli never changes firewall rules. It can only add an app path to Pareto's own trust list (ignoredFirewallApps)."
     },
     "9af95e09-1aa3-464b-8c32-d760c21e7f51": {
       "tests": "Finds CA bundles (/etc/ssl/cert.pem, Homebrew cert.pem files, certifi cacert.pem files in Python site-packages). Fails if a bundle holds a root certificate from Pareto's block list of compromised or distrusted CAs. Details list the bundle path and the CA name.",

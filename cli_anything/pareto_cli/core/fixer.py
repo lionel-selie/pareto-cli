@@ -253,7 +253,8 @@ def save_plan(plan: dict) -> Path:
     f = d / f"{plan['plan_id']}.json"
     f.write_text(json.dumps(plan, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     os.chmod(f, 0o600)
-    audit("plan_created", plan_id=plan["plan_id"], check=plan["check_uuid"], fixer=plan["fixer"])
+    audit("plan_created", plan_id=plan["plan_id"], check=plan.get("check_uuid"), fixer=plan.get("fixer"),
+          kind=plan.get("kind", "fix"), action=plan.get("action"))
     return f
 
 

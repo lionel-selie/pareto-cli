@@ -61,7 +61,10 @@ def test_full_approved_cycle_in_sandbox(sandbox):
     real_hash = hashlib.sha256(real.read_bytes()).hexdigest() if real.exists() else None
 
     dry = sh(["fix", "61bf7ef7", "--json"], env, 0)
-    plan = json.loads(dry.stdout)["plan"]
+    data = json.loads(dry.stdout)
+    if data["plan"] is None and "npm" in (data.get("note") or ""):
+        pytest.skip(f"the npm fix needs npm 11.14.0 or newer on PATH ({data['note']})")
+    plan = data["plan"]
     assert plan and "NOT-A-REAL-TOKEN" not in dry.stdout and npmrc.read_text() == original
     assert sh(["fix", "61bf7ef7", "--apply"], env).returncode == 3
     assert sh(["fix", "61bf7ef7", "--apply", "--plan", "0" * 64], env).returncode == 3
@@ -96,3 +99,29 @@ def test_explain_unknown_check_uses_generic_text(sandbox):
     write_plist(Path(env["PARETO_DEFAULTS_FILE"]), {"0a076668-f8c6-4d53-b275-6806afcddca8": {"passes": False}})
     out = sh(["explain", "0a076668"], env, 0).stdout
     assert "https://paretosecurity.com/mac/checks" in out and "checkPasses" in out
+
+
+def test_settings_commands_in_sandbox(sandbox):
+    """1.2.0 commands through the installed script. PARETO_DEFAULTS_FILE is set, so dry runs read the
+    file and every apply is refused: the real app settings are never written."""
+    env, _, state = sandbox
+    plist = Path(env["PARETO_DEFAULTS_FILE"])
+    before = plist.read_bytes()
+    data = json.loads(sh(["settings", "--json"], env, 0).stdout)
+    assert {s["name"] for s in data["settings"]} == {"update-check-recent-apps", "hide-when-passing",
+                                                     "alternative-colors", "skip-checks-on-events", "beta-updates"}
+    assert set(data["lists"]) == {"firewall-apps", "ssh-keys", "user-accounts"}
+    assert json.loads(sh(["trust", "list", "--json"], env, 0).stdout)["lists"]
+    d = json.loads(sh(["set", "alternative-colors", "on", "--json"], env, 0).stdout)
+    assert d["changes"] and d["plan"]["key"] == "alternativeColor" and d["plan"]["new_value"] is True
+    r = sh(["set", "alternative-colors", "on", "--apply", "--plan", d["plan"]["plan_id"]], env)
+    assert r.returncode == 3 and "PARETO_DEFAULTS_FILE" in r.stderr
+    s = json.loads(sh(["snooze", "1d", "--json"], env, 0).stdout)
+    assert s["plan"]["snooze_ms"] == 86400000
+    assert sh(["snooze", "1d", "--apply", "--plan", s["plan"]["plan_id"]], env).returncode == 3
+    assert sh(["set", "nope", "on"], env).returncode == 2
+    assert sh(["trust", "add", "firewall-apps", "/Applications/Nothing.app"], env).returncode == 2
+    assert json.loads(sh(["open", "--json"], env, 0).stdout)["pages"]          # list only, opens nothing
+    assert plist.read_bytes() == before
+    events = [json.loads(l)["event"] for l in (state / "audit.log").read_text().splitlines()]
+    assert events.count("plan_created") == 2 and events.count("apply_refused") == 2

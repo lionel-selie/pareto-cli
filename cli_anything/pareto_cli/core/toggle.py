@@ -4,20 +4,18 @@ Flow:  `disable|enable <id>`  ->  dry run, saves plans/<planid>.json
        `disable|enable <id> --apply --plan <planid>`  ->  gate, backup, quit app, write, relaunch, re-check, verify
        `undo <planid>`  ->  puts the old value back (or deletes the key if it was absent)
 
-Only one defaults key shape can ever be written: ParetoCheck-<catalog uuid>-Enabled in niteo.co.Pareto.
-The app must be quit while the key is written (a running app can write its old settings back).
+Only one defaults key shape is written here: ParetoCheck-<catalog uuid>-Enabled in niteo.co.Pareto.
+The write itself (backup, quit, write, relaunch, re-check, read back) is core/appwrite.py.
 Quit method: `pkill -x 'Pareto Security'` (SIGTERM only; never SIGKILL). See README.
 """
 from __future__ import annotations
 
 import json
 import os
-import plistlib
 import time
-from datetime import datetime, timezone
-from pathlib import Path
-from typing import Callable, Optional
+from typing import Optional
 
+from cli_anything.pareto_cli.core import appwrite
 from cli_anything.pareto_cli.core import catalog as cat
 from cli_anything.pareto_cli.core import defaults as dfl
 from cli_anything.pareto_cli.core import paths
@@ -26,13 +24,12 @@ from cli_anything.pareto_cli.core.fixer import (GateRefused, audit, canonical, i
 from cli_anything.pareto_cli.utils import proc
 
 ACTIONS = ("disable", "enable")
-QUIT_TIMEOUT = 15.0
-LAUNCH_TIMEOUT = 20.0
+QUIT_TIMEOUT = appwrite.QUIT_TIMEOUT
+LAUNCH_TIMEOUT = appwrite.LAUNCH_TIMEOUT
 KIND = "toggle"
 
-
-class ToggleError(RuntimeError):
-    """A step failed after the gate passed. The message says what state things are in."""
+ToggleError = appwrite.WriteError        # a step failed after the gate passed
+app_pids = appwrite.app_pids
 
 
 def enabled_key(uuid: str) -> str:
@@ -53,13 +50,6 @@ def read_enabled(uuid: str, plist: Optional[dict] = None):
     plist = dfl.load_plist() if plist is None else plist
     v = plist.get(enabled_key(uuid))
     return None if v is None else bool(v)
-
-
-def app_pids() -> list:
-    r = proc.run(["pgrep", "-x", proc.APP_PROCESS], timeout=5)
-    if r.returncode != 0:
-        return []
-    return [int(x) for x in r.stdout.split() if x.isdigit()]
 
 
 # ---------------------------------------------------------------- planning
@@ -179,124 +169,28 @@ def check_gate(action: str, uuid: str, plan_arg: str, now: float, plist: Optiona
 
 # ---------------------------------------------------------------- the work
 
-def _wait(pred, timeout, sleep, clock, poll=0.5) -> bool:
-    deadline = clock() + timeout
-    while True:
-        if pred():
-            return True
-        if clock() >= deadline:
-            return False
-        sleep(poll)
-
-
-def _stamp(now: float) -> str:
-    return datetime.fromtimestamp(now, timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-
-
-def _backup(now: float) -> Path:
-    bdir = paths.ensure(paths.backups_dir())
-    stamp = _stamp(now)
-    backup = bdir / f"{stamp}-{proc.DOMAIN}.plist"
-    n = 1
-    while backup.exists():
-        backup = bdir / f"{stamp}-{n}-{proc.DOMAIN}.plist"
-        n += 1
-    r = proc.run(["defaults", "export", proc.DOMAIN, str(backup)], timeout=15)
-    if r.returncode != 0 or not backup.is_file() or backup.stat().st_size == 0:
-        raise ToggleError(f"backup failed ({r.stderr.strip() or 'no file'}); nothing was changed")
-    try:
-        plistlib.loads(backup.read_bytes())
-    except Exception as e:  # noqa: BLE001
-        raise ToggleError(f"backup is not a valid plist ({e}); nothing was changed")
-    os.chmod(backup, 0o600)
-    return backup
-
-
 def _newest_check_ts(uuid: str, plist: dict):
     v = plist.get(f"ParetoCheck-{uuid}-TS")
     return None if v is None else int(v)
 
 
 def perform(uuid: str, target, now: float, run_checks: bool = True, check_timeout: float = 120,
-            sleep: Optional[Callable] = None, clock: Optional[Callable] = None) -> dict:
-    """Backup, quit the app, write the key, relaunch, re-check, verify.
+            sleep=None, clock=None) -> dict:
+    """Backup, quit the app, write the key, relaunch, re-check, verify (see core/appwrite.py).
 
     target: True / False -> `defaults write ... -bool`; None -> `defaults delete` (key was absent).
     Returns a result dict. ok=False means something did not work; `problems` says what.
     """
-    sleep = sleep or time.sleep
-    clock = clock or time.time
     key = enabled_key(uuid)
     if not proc.ENABLED_KEY_RE.match(key) or uuid not in cat.load_catalog():
         raise ToggleError(f"refusing key {key!r}")
-    problems: list = []
-    plist0 = dfl.load_plist()
-    before = read_enabled(uuid, plist0)
-    last_before = plist0.get("lastCheck")
-    ts_before = _newest_check_ts(uuid, plist0)
-    pids_before = app_pids()
-    was_running = bool(pids_before)
 
-    # (a) backup the whole domain
-    backup = _backup(now)
+    def extra(plist0: dict, plist1: dict) -> dict:
+        return {"check_ts_before": _newest_check_ts(uuid, plist0), "check_ts_after": _newest_check_ts(uuid, plist1),
+                "check_passes_now": plist1.get(f"ParetoCheck-{uuid}-Passes")}
 
-    # (b) quit the app (SIGTERM). Never escalate: if it does not quit, nothing is written.
-    quit_ok = None
-    if was_running:
-        proc.run(["pkill", "-x", proc.APP_PROCESS], timeout=10)
-        quit_ok = _wait(lambda: not app_pids(), QUIT_TIMEOUT, sleep, clock)
-        if not quit_ok:
-            raise ToggleError(f"Pareto Security did not quit within {int(QUIT_TIMEOUT)}s after SIGTERM. "
-                              f"Nothing was written (backup: {backup}). The app is still running; no force-kill was tried")
-
-    wrote = False
-    relaunched = None
-    pids_after: list = []
-    checks = {"ran": False}
-    try:
-        # (c) write
-        if target is None:
-            r = proc.run(["defaults", "delete", proc.DOMAIN, key], timeout=15)
-        else:
-            r = proc.run(["defaults", "write", proc.DOMAIN, key, "-bool", "true" if target else "false"], timeout=15)
-        after_write = read_enabled(uuid)
-        wrote = (after_write == target)
-        if not wrote:
-            problems.append(f"write did not take effect: key is {fmt_value(after_write)}, wanted {fmt_value(target)}"
-                            + (f" (defaults said: {r.stderr.strip()})" if r.returncode != 0 else ""))
-    finally:
-        # (d) relaunch only if it was running before, even when the write failed
-        if was_running:
-            r = proc.run(["open", "-a", proc.APP_PROCESS], timeout=15)
-            relaunched = _wait(lambda: bool(app_pids()), LAUNCH_TIMEOUT, sleep, clock)
-            pids_after = app_pids()
-            if relaunched:
-                sleep(2.0)                       # let the app finish starting before the URL event
-            if r.returncode != 0 or not relaunched:
-                problems.append(f"Pareto Security did not start again ({r.stderr.strip() or 'no process'}). "
-                                "Open it by hand")
-    # (e) trigger a re-run and wait for lastCheck to change
-    if wrote and was_running and relaunched and run_checks:
-        ok, lb, la, msg = dfl.run_checks(timeout=check_timeout, sleep=sleep, clock=clock)
-        checks = {"ran": True, "ok": ok, "last_check_before": lb, "last_check_after": la, "message": msg}
-        if not ok:
-            problems.append(f"re-check did not finish: {msg}")
-    # (f) verify again from the app's own settings
-    plist1 = dfl.load_plist()
-    final = read_enabled(uuid, plist1)
-    verified = (final == target)
-    if wrote and not verified:
-        problems.append(f"after relaunch the key is {fmt_value(final)}, wanted {fmt_value(target)}: "
-                        "the app wrote its old value back")
-    return {
-        "key": key, "domain": proc.DOMAIN, "before": before, "wanted": target, "after": final,
-        "backup": str(backup), "app_was_running": was_running, "pids_before": pids_before,
-        "quit_ok": quit_ok, "wrote": wrote, "relaunched": relaunched, "pids_after": pids_after,
-        "checks": checks, "last_check_before_apply": last_before, "last_check_now": plist1.get("lastCheck"),
-        "check_ts_before": ts_before, "check_ts_after": _newest_check_ts(uuid, plist1),
-        "check_passes_now": plist1.get(f"ParetoCheck-{uuid}-Passes"),
-        "verified": verified, "ok": bool(wrote and verified and not problems), "problems": problems,
-    }
+    return appwrite.perform(key, target, now, run_checks, check_timeout, sleep, clock,
+                            quit_timeout=QUIT_TIMEOUT, launch_timeout=LAUNCH_TIMEOUT, extra=extra)
 
 
 def apply_plan(action: str, uuid: str, plan_arg: str, now: Optional[float] = None, run_checks: bool = True,

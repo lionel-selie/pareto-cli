@@ -1,0 +1,184 @@
+{
+  "_comment": "Per-check guidance written after reading each check's Swift source (data/sources/). Guidance is generic: it must work on any Mac. fixability here is the default; pareto-cli can lower it at run time (for example an AUTO fixer with nothing to change becomes MANUAL, a disabled check becomes DISABLED). SUDO commands are for the human to run: pareto-cli never runs sudo.",
+  "checks": {
+    "284162c2-f911-4b5e-8c81-30b2cf1ba73f": {
+      "tests": "Reads the running macOS version. Gets the newest public release for the same major version from Apple's GDMF feed (falls back to `softwareupdate -l`). Passes when the current version is the same or newer.",
+      "why": "Old macOS builds miss security patches that are already public.",
+      "steps": [
+        "Open System Settings > General > Software Update.",
+        "Click Update Now and enter the admin password when asked.",
+        "The Mac restarts. Pick a time when running jobs can stop."
+      ],
+      "needs_admin": true,
+      "fixability": "SUDO",
+      "commands": [
+        "softwareupdate --list",
+        "sudo softwareupdate --install --all"
+      ],
+      "notes": "The install needs a restart. Pareto-cli will not start it."
+    },
+    "4ced961d-7cfc-4e7b-8f80-195f6379446e": {
+      "tests": "Tries to open a TCP connection to localhost port 22. Passes when nothing answers (SSH server is off).",
+      "why": "An open SSH server lets other hosts try to log in to this Mac.",
+      "steps": [
+        "Open System Settings > General > Sharing.",
+        "Turn Remote Login off (info button shows allowed users)."
+      ],
+      "needs_admin": true,
+      "fixability": "MANUAL",
+      "commands": [],
+      "notes": "If you reach this Mac over SSH, turning Remote Login off cuts that access. Keep it on and accept the risk instead. If the check is disabled in Pareto, the stored failure is an old result."
+    },
+    "61bf7ef7-a3ee-4d66-a859-49c3ebeb1e7f": {
+      "tests": "For each package manager found (npm, pnpm, bun, yarn, uv, pip, poetry, pdm, conda, bundler, mix, mise) checks a user config file for a release delay of at least 2 days. For npm: ~/.npmrc needs min-release-age >= 2 (or minimum-release-age >= 2880) and save-exact set to true or false. When ~/.npmrc uses min-release-age, npm itself must be 11.14.0 or newer, so Pareto runs `npm --version` inside its sandbox.",
+      "why": "A short delay before new package releases are installed blocks most supply-chain attacks that use freshly published malicious versions.",
+      "steps": [
+        "Check ~/.npmrc has min-release-age=2 (or more) and a save-exact line. `pareto-cli fix <id>` shows whether this is the case.",
+        "If the config is already correct, the fail is not a config problem. A common cause: Pareto's sandbox could not run npm to read its version. The sandbox only reads some folders (for example /opt/homebrew and ~/.local/bin). When `npm` is a symlink into another folder (for example one made by a version manager), the read is denied.",
+        "To make the check run: install npm in a folder the sandbox allows (for example Homebrew), and make that copy come first in the shell PATH.",
+        "Or accept the risk: `pareto-cli ignore <id> --reason ...` (this hides it in pareto-cli only; see `disable` to turn the check off in Pareto)."
+      ],
+      "needs_admin": false,
+      "fixability": "MANUAL",
+      "commands": [],
+      "auto_fixer": "npmrc",
+      "notes": "AUTO only when ~/.npmrc exists, lacks a valid delay (or save-exact) and npm is 11.14.0 or newer. The fixer adds min-release-age=2 and save-exact=false (the npm default, so installs do not change). It never prints other lines of ~/.npmrc, which can hold auth tokens."
+    },
+    "6f696d41-d626-480a-8ac2-d386adc346bd": {
+      "tests": "Tries to open a TCP connection to localhost port 5900. Passes when nothing answers (Screen Sharing / Remote Management is off).",
+      "why": "An open VNC-style port lets others on the network try to take over the screen.",
+      "steps": [
+        "Open System Settings > General > Sharing.",
+        "Turn Screen Sharing off. Also turn Remote Management off if it is on (it uses the same port)."
+      ],
+      "needs_admin": true,
+      "fixability": "MANUAL",
+      "commands": [],
+      "notes": "If you use Screen Sharing to reach this Mac, turning it off cuts that access. Keep it on and accept the risk instead."
+    },
+    "783c9607-b3dc-4a79-8d27-0f337e018c4b": {
+      "tests": "Runs /usr/libexec/ApplicationFirewall/socketfilterfw --listapps. Each app that is allowed to take incoming connections fails the check unless Pareto can trust it (signed by Apple or the App Store, user-approved, or no longer installed). Details list the failing paths. Only runs when the Firewall check is active.",
+      "why": "Every firewall exception is an open door for incoming network traffic to that program.",
+      "steps": [
+        "Open System Settings > Network > Firewall > Options.",
+        "Select each listed app and click the minus button, or set it to Block incoming connections.",
+        "Apps that need incoming connections (for example VPN or file sync apps) will ask again when they start."
+      ],
+      "needs_admin": true,
+      "fixability": "MANUAL",
+      "commands": [],
+      "notes": "Firewall changes are never done by pareto-cli."
+    },
+    "9af95e09-1aa3-464b-8c32-d760c21e7f51": {
+      "tests": "Finds CA bundles (/etc/ssl/cert.pem, Homebrew cert.pem files, certifi cacert.pem files in Python site-packages). Fails if a bundle holds a root certificate from Pareto's block list of compromised or distrusted CAs. Details list the bundle path and the CA name.",
+      "why": "A distrusted root CA in a bundle lets Python tools accept certificates that browsers already reject.",
+      "steps": [
+        "Details give the bundle path and the CA name. A certifi cacert.pem inside a Python site-packages folder is the usual case.",
+        "Upgrade the certifi package that owns the file. The command below is user-level (no sudo).",
+        "Run `pareto-cli run` to re-check."
+      ],
+      "needs_admin": false,
+      "fixability": "MANUAL",
+      "commands": [
+        "python3 -m pip install --user --upgrade certifi"
+      ],
+      "notes": "Not automatic: it changes installed Python packages and needs network. Check which pip owns the file first. Pareto-cli only reads the path, never the file."
+    },
+    "9ffd4870-4451-48ac-8d1f-09b044f314ba": {
+      "tests": "Reads system uptime from the OS. Passes when the Mac has been up for less than 14 days.",
+      "why": "Many security updates only take effect after a restart.",
+      "steps": [
+        "Save work and stop running jobs.",
+        "Apple menu > Restart."
+      ],
+      "needs_admin": false,
+      "fixability": "MANUAL",
+      "commands": [],
+      "notes": "A restart stops all running services and agents. Pareto-cli will not restart the Mac."
+    },
+    "b092ab27-c513-43cc-8b52-e89c4cb30114": {
+      "tests": "Runs `id -Gn` and fails if the current user is in the admin group.",
+      "why": "A daily account without admin rights limits what malware can change.",
+      "steps": [
+        "Create a separate admin account, then remove admin rights from the daily account in System Settings > Users & Groups."
+      ],
+      "needs_admin": true,
+      "fixability": "MANUAL",
+      "commands": [],
+      "notes": "Pareto-cli never changes users. If the check is disabled in Pareto, the stored failure is an old result."
+    },
+    "b96524e0-850b-4bb8-abc7-517051b6c14e": {
+      "tests": "Tries to open a TCP connection to localhost port 445. Passes when nothing answers (SMB file sharing is off).",
+      "why": "File sharing exposes folders to other hosts on the network.",
+      "steps": [
+        "Open System Settings > General > Sharing.",
+        "Turn File Sharing off."
+      ],
+      "needs_admin": true,
+      "fixability": "MANUAL",
+      "commands": [],
+      "notes": "If the check is disabled in Pareto, the stored failure is an old result. Turning File Sharing off stops other hosts from reaching shared folders."
+    },
+    "d71104d6-3508-48b5-aae1-4b60e37ffde2": {
+      "tests": "Runs `ssh -G` (in a sandbox, no network) and reads the effective KexAlgorithms. Passes when every post-quantum family offered (mlkem, sntrup761) is listed before the first classical algorithm, and at least one is offered.",
+      "why": "Post-quantum key exchange protects recorded SSH traffic from future quantum attacks.",
+      "steps": [
+        "Edit ~/.ssh/config yourself. Add under `Host *` a KexAlgorithms line that starts with the post-quantum names your OpenSSH supports, for example: KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512,curve25519-sha256",
+        "Test with `ssh -G example.invalid | grep -i kexalgorithms`."
+      ],
+      "needs_admin": false,
+      "fixability": "MANUAL",
+      "commands": [],
+      "notes": "Pareto-cli never edits SSH config. Names depend on the OpenSSH version (`/usr/bin/ssh -V`)."
+    },
+    "f358454b-5d9b-4c6b-b47f-13b55b17ad0e": {
+      "tests": "Asks Pareto's privileged helper to run `sudo -l -U <user>` as root and fails if the listing shows passwordless sudo (NOPASSWD). Needs macOS 15+ and the helper installed. The stored result may be old: the check does not run when the helper is missing.",
+      "why": "Passwordless sudo gives any program run by this user full root access.",
+      "steps": [
+        "Find the rule: sudo grep -rn NOPASSWD /etc/sudoers /etc/sudoers.d",
+        "Edit the file it names with `sudo visudo -f <file>` and remove the NOPASSWD tag or the line.",
+        "Run `pareto-cli run` to re-check."
+      ],
+      "needs_admin": true,
+      "fixability": "SUDO",
+      "commands": [
+        "sudo grep -rn NOPASSWD /etc/sudoers /etc/sudoers.d"
+      ],
+      "notes": "This result can be STALE: without Pareto's privileged helper in /Library/PrivilegedHelperTools the check cannot run, and pareto-cli cannot re-check it without sudo. Run the grep below yourself to see if a NOPASSWD rule exists. Scripts or agents may rely on passwordless sudo; removing it can stop them."
+    },
+    "f962c423-fdf5-428a-a57a-827abc9b253e": {
+      "tests": "Scans for password manager apps (running, installed, or browser extensions). Passes when one is found. NOT the same as Autologin (f962c423-...-816abc9b253e).",
+      "why": "A password manager avoids reused and weak passwords.",
+      "steps": [
+        "Install a password manager of your choice, or accept the risk."
+      ],
+      "needs_admin": false,
+      "fixability": "MANUAL",
+      "commands": [],
+      "notes": "If the check is disabled in Pareto, the stored failure is an old result. Pareto-cli never touches password manager apps or their data."
+    },
+    "13e4dbf1-f87f-4bd9-8a82-f62044f002f4": {
+      "tests": "Reads the screensaver idle time (com.apple.screensaver idleTime, also values forced by a profile) and the power settings. Passes when the screensaver or screen lock starts in under 20 minutes.",
+      "why": "An unattended screen should lock soon.",
+      "steps": [
+        "Open System Settings > Lock Screen.",
+        "Set 'Start Screen Saver when inactive' or 'Turn display off' to under 20 minutes."
+      ],
+      "needs_admin": false,
+      "fixability": "MANUAL",
+      "commands": [],
+      "notes": "Pareto-cli has no fixer for screen lock settings. Change it yourself in System Settings. If you keep this setting on purpose, accept the risk: `pareto-cli ignore <id> --reason ...`."
+    },
+    "37dee029-605b-4aab-96b9-5438e5aa44d8": {
+      "tests": "Reads the keybag grace period (how long after sleep or screensaver the Mac stays unlocked). Passes when it is 0 to 15 minutes.",
+      "why": "Without it, anyone at the keyboard gets in after wake.",
+      "steps": [
+        "System Settings > Lock Screen > Require password after screen saver begins or display is turned off."
+      ],
+      "needs_admin": false,
+      "fixability": "MANUAL",
+      "commands": [],
+      "notes": "Pareto-cli has no fixer for screen lock settings. Change it yourself in System Settings. If you keep this setting on purpose, accept the risk: `pareto-cli ignore <id> --reason ...`."
+    }
+  }
+}

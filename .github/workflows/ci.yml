@@ -1,0 +1,17 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: uv venv
+      - run: uv pip install -e ".[test]"
+      - name: pytest (the e2e tests need the pareto-cli script on PATH)
+        run: PATH="$PWD/.venv/bin:$PATH" pytest -q

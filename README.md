@@ -1,0 +1,132 @@
+# pareto-cli
+
+Agent-friendly command line tool to review and fix [Pareto Security](https://paretosecurity.com) recommendations on macOS. It reads what the Pareto Security app flags, explains each flag, and applies a fix **only after a human says yes**.
+
+It is made to be driven by an AI agent (Claude, Hermes Agent, or similar) in a chat with you. You can also run it by hand.
+
+> Pareto Security is a separate project by Niteo. `pareto-cli` is independent and not affiliated with or endorsed by Pareto Security or Niteo. See [NOTICE](NOTICE).
+
+## Requirements
+
+- macOS with the [Pareto Security](https://paretosecurity.com) app installed (it must have run its checks at least once).
+- [uv](https://docs.astral.sh/uv/) (or any tool that installs Python packages from git). Python 3.10 or newer.
+
+## Install
+
+    uv tool install git+https://github.com/lionel-selie/pareto-cli
+
+This is not pinned: it follows the `main` branch.
+
+## Upgrade
+
+    uv tool upgrade pareto-cli
+
+## Quick start
+
+    pareto-cli doctor              # is the setup ok?
+    pareto-cli                     # same as: status --failing
+    pareto-cli status --all        # also shows DISABLED and ACCEPTED checks
+    pareto-cli explain <id>        # what a failing check means
+    pareto-cli fix list            # which failing checks can be fixed, and how
+
+Check ids are the first 8 characters of the check UUID (any unique prefix of 4 or more hex characters works).
+
+## What `explain` shows
+
+`pareto-cli explain <id>` prints, for one check:
+
+- **What it tests**: what Pareto looks at and when it passes (written after reading the check's Swift source).
+- **Why it matters**: the risk behind the check.
+- **How to fix**: numbered steps (for example the System Settings path).
+- **Commands** you can run yourself (marked when they need `sudo`; pareto-cli never runs them).
+- **Admin needed**, **fixability** (AUTO, SUDO, MANUAL, DISABLED) and notes or side effects.
+- **The specific flagged item**, as reported by Pareto in its details: for example the CA bundle path and the name of the compromised CA, or the path of an outdated app. If Pareto stores no details for a check, none are shown.
+- For checks without hand-written guidance, the check's `checkPasses` source from Pareto Security.
+
+`status --all` shows checks that are normally hidden: DISABLED (turned off in Pareto) and ACCEPTED (risk accepted in pareto-cli). `status --failing` hides them.
+
+## Commands
+
+All commands take `--json`.
+
+| Command | What it does |
+|---|---|
+| `pareto-cli` | Same as `status --failing`. |
+| `status [--failing] [--all]` | Id, group, title, pass/fail, details, age, flags (DISABLED, ACCEPTED, STALE). `--all` also shows DISABLED and ACCEPTED checks. |
+| `run` | Ask Pareto to re-check (`paretosecurity://runChecks`), wait, show failing checks. |
+| `explain <id>` | What the check tests, why, steps, commands, the flagged item. |
+| `fix list` | Failing checks: AUTO, SUDO, MANUAL or DISABLED. |
+| `fix <id>` | **Dry run only.** Shows the change, saves a plan. |
+| `fix <id> --apply --plan <planid>` | Apply a saved plan. Nothing else can apply. |
+| `disable <id>` / `enable <id>` | **Dry run only.** Plan to turn a check off or on in Pareto (`ParetoCheck-<uuid>-Enabled`). |
+| `disable <id> --apply --plan <planid>` (same for `enable`) | Apply a saved toggle plan. |
+| `undo <planid>` | Restore the backup of a fix, or put back the old Enabled value. |
+| `ignore <id> --reason TEXT` / `--list` / `--remove <id>` | Accepted risks (hidden in pareto-cli only). |
+| `doctor` | Check the app, the defaults, the URL scheme, the catalog and the state folder. |
+
+## Approval model
+
+- `fix`, `disable` and `enable` never write. They print the change and save a **plan** (sha256 id, expires after **30 minutes**).
+- `--apply` needs `--plan <planid>`. There is no `--yes`, no auto-approve switch, no environment variable that skips this.
+- A plan is refused when it is expired, edited, for another check or action, or when the state it was made for changed (file hash, npm version, Enabled value).
+- The agent must show you the full dry run and wait for your explicit yes in chat, for each fix, one at a time. See "For AI agents" below.
+
+## Safety limits
+
+- **Never sudo.** All child processes go through `cli_anything/pareto_cli/utils/proc.py`, which has an allow-list of commands and refuses `sudo`, `doas`, `su`, `pkexec` and `osascript`. For admin steps the tool prints a command for you to run.
+- **Backups** before every write, in `<state>/backups/`.
+- **Audit log**: every apply, undo and refusal is a JSON line in `<state>/audit.log`.
+- **Undo**: `pareto-cli undo <planid>`.
+- No fixers for FileVault, screen lock, sleep, firewall, SSH config or keys, or password managers. No deleting files or users. Secrets are not printed.
+- Only one automatic file fix exists today: `~/.npmrc` (`min-release-age`, `save-exact`). Everything else is manual or for a human to run with sudo.
+
+## State
+
+State lives in `~/.pareto-cli` (override with the `PARETO_HOME` environment variable): `accepted.json`, `audit.log`, `plans/`, `backups/`. A new install starts with an **empty** accepted list. If `~/.pareto-cli` does not exist and an older `~/.hermes/pareto` does, the old folder is used.
+
+## Disable and enable a check
+
+`disable` turns a check off in Pareto, so it stops running and later problems are not flagged. Apply steps: back up the whole `niteo.co.Pareto` domain, quit the Pareto app (SIGTERM, no force-kill), write the key, open the app again (only if it was running), run the checks, read the key back. Only the key `ParetoCheck-<uuid>-Enabled` can be written.
+
+Note: `ignore` (accepted) hides a check only inside pareto-cli. The Pareto app keeps flagging it. Use `disable` to stop the app from flagging it.
+
+## For AI agents
+
+A ready-made skill with the full workflow is in [skills/pareto-cli/SKILL.md](skills/pareto-cli/SKILL.md). Install it by copying the folder `skills/pareto-cli` to `~/.hermes/skills/` or `~/.claude/skills/`. The rules in short:
+
+1. Run `pareto-cli doctor`, `pareto-cli status --failing`, then `pareto-cli explain <id>` for each check the human cares about. Tell the human what it tests, why it matters, and which item was flagged.
+2. To change anything, run the dry run (`fix <id>`, `disable <id>` or `enable <id>`) and **show the full output to the human in chat**.
+3. **Wait for an explicit yes** for that check and that action. A past yes does not count.
+4. Apply **one change at a time** with `--apply --plan <planid>`. Report the real result and the undo command.
+5. **Never run sudo.** Never read secrets (`~/.npmrc`, SSH keys, keychains). Never edit `niteo.co.Pareto` by hand. Do not look for a way around the plan gate.
+6. Do not fix ACCEPTED checks without asking. Remember: `ignore` hides a check only in pareto-cli; `disable` stops the app from flagging it.
+
+### Extending the tool (CLI-Anything)
+
+This project follows the [CLI-Anything](https://github.com/HKUDS/CLI-Anything) methodology (`cli-anything-plugin/HARNESS.md` there, or the `cli-anything-hermes` skill): a Click CLI in the `cli_anything.<software>` namespace package (keep `cli_anything/` without an `__init__.py`), a real backend, `--json` on every command, unit tests plus end-to-end tests of the installed script. To add a feature:
+
+- Read the code and tests first; plan tests before code.
+- **Keep the approval gate**: anything that writes is a dry run first, saves a plan, and applies only with `--apply --plan <planid>`. No `--yes`, no environment bypass.
+- **Keep the `utils/proc.py` allow-list**: start child processes only through it. A new argv shape must be narrow and have a test that proves other shapes are refused. Never allow sudo, doas, su, pkexec or osascript.
+- Keep `data/fixes.json` guidance generic (valid on any Mac).
+- Tests must not touch the real Pareto settings or state folder; use the fixtures in `tests/conftest.py` and the fake Mac in `tests/test_toggle.py`.
+- All tests must pass (`pytest -q`). Update README, the skill and CHANGELOG.
+
+Layout: `pareto_cli.py` (commands), `core/` (catalog, defaults, status, guidance, fixer, toggle, accepted, paths), `utils/proc.py` (child process allow-list), `data/` (catalog, guidance, Swift snippets), `tests/`, `scripts/gen_catalog.py`.
+
+## Develop
+
+    git clone https://github.com/lionel-selie/pareto-cli && cd pareto-cli
+    uv venv && uv pip install -e ".[test]"
+    PATH="$PWD/.venv/bin:$PATH" pytest -q      # e2e tests need the pareto-cli script on PATH
+
+Tests never touch the real Pareto settings or the real state folder (fake HOME, temp `PARETO_HOME`, fake defaults file, fake `proc.run`). Test hooks: `PARETO_DEFAULTS_FILE` (read-only input, blocks apply), `PARETO_HOME`, `PARETO_APP_PATH`.
+
+Refresh the check catalog after a Pareto update:
+
+    git clone https://github.com/ParetoSecurity/pareto-mac /tmp/pareto-mac
+    python scripts/gen_catalog.py /tmp/pareto-mac
+
+## License
+
+GPL-3.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE).

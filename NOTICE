@@ -1,0 +1,20 @@
+pareto-cli
+==========
+
+This project is independent. It is not affiliated with, endorsed by, or sponsored by
+Pareto Security or Niteo.
+
+Third-party material
+--------------------
+
+The check catalog (cli_anything/pareto_cli/data/catalog.json) and the bundled Swift
+class snippets (cli_anything/pareto_cli/data/sources/*.swift) are derived from
+ParetoSecurity/pareto-mac:
+
+    https://github.com/ParetoSecurity/pareto-mac
+
+pareto-mac is licensed under the GNU General Public License v3.0. The derived files
+keep that license. This project as a whole is distributed under GPL-3.0 (see LICENSE).
+
+"Pareto Security" is the name of a separate product and project; it is used here only
+to say which application this tool works with.
